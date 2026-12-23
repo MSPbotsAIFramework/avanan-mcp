@@ -84,7 +84,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 senderDomainMatching=senderDomainMatching or ("endswith" if senderDomain else None),
                 subjectMatching=subjectMatching or ("contains" if subject else None),
             )
-            result = single_result(await client.request("POST", f"/v1.0/exceptions/{excType}", body=body))
+            result = single_result(await client.request("POST", f"/v1.0/exceptions/{excType}", body=body, write=True))
             return result if result else {"added": True, "excType": excType}
 
         return await run_tool("hec_add_exception", client_factory, action)
@@ -120,7 +120,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 subjectMatching=subjectMatching,
             )
             path = f"/v1.0/exceptions/{excType}/{quote(excId.strip(), safe='')}"
-            result = single_result(await client.request("PUT", path, body=body))
+            result = single_result(await client.request("PUT", path, body=body, write=True))
             return result if result else {"updated": True, "excType": excType, "excId": excId}
 
         return await run_tool("hec_update_exception", client_factory, action)
@@ -131,7 +131,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
 
         async def action(client: HecClient) -> Any:
             path = f"/v1.0/exceptions/{excType}/delete/{quote(excId.strip(), safe='')}"
-            result = single_result(await client.request("POST", path))
+            result = single_result(await client.request("POST", path, write=True))
             return result if result else {"deleted": True, "excType": excType, "excId": excId}
 
         return await run_tool("hec_delete_exception", client_factory, action)

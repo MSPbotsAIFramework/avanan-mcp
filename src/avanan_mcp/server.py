@@ -132,9 +132,11 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     client_factory: Callable[[], HecClient | None] = get_client_from_context
 
-    from .tools import actions, events, exceptions, search
+    from . import explicit
+    from .tools import actions, events, exceptions, gated, search
 
-    for module in (events, search, actions, exceptions):
+    for module in (events, search, actions, exceptions, gated):
         module.register(mcp, client_factory)
+    explicit.install(mcp, gated.GATED_TOOLS)
 
     return mcp
