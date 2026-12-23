@@ -36,7 +36,7 @@ RESTORES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotent
 def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
     async def _event_action(client: HecClient, name: str, event_ids: list[str], scope: str | None) -> dict:
         body = request_data({"scope": await action_scope(client, scope), "eventIds": event_ids, "eventActionName": name})
-        result = await client.request("POST", "/v1.0/action/event", body=body)
+        result = await client.request("POST", "/v1.0/action/event", body=body, write=True)
         return {"action": name, "requested": len(event_ids), "tasks": data(result)}
 
     async def _entity_action(
@@ -50,7 +50,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 "entityActionName": name,
             }
         )
-        result = await client.request("POST", "/v1.0/action/entity", body=body)
+        result = await client.request("POST", "/v1.0/action/entity", body=body, write=True)
         return {"action": name, "requested": len(entity_ids), "tasks": data(result)}
 
     @mcp.tool(annotations=DESTRUCTIVE)

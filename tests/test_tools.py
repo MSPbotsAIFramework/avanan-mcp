@@ -37,6 +37,8 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "hec_add_exception": {"excType"},
     "hec_update_exception": {"excType", "excId"},
     "hec_delete_exception": {"excType", "excId"},
+    "hec_get_exception": {"excType", "excId"},
+    "hec_list_scopes": set(),
 }
 
 DESTRUCTIVE_TOOLS = {"hec_quarantine_events", "hec_quarantine_emails", "hec_delete_exception"}

@@ -85,15 +85,34 @@ def classify_status(status_code: int) -> tuple[str, bool]:
     return "upstream_error", True
 
 
+UNKNOWN_OUTCOME = (
+    "Result unknown: the change may already have been carried out. Check the current state in Harmony "
+    "Email & Collaboration first and do not run it again blindly."
+)
+NOT_CARRIED_OUT = "Not carried out: Check Point is rate limiting. Wait a moment and send it again."
+
+
 class HecError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, unknown_outcome: bool = False):
         self.status_code = status_code
         self.message = message
+        self.unknown_outcome = unknown_outcome
         super().__init__(f"Harmony Email & Collaboration API error {status_code}: {message}")
 
     def to_envelope(self) -> str:
+        if self.unknown_outcome:
+            return error_envelope("upstream_error", f"{UNKNOWN_OUTCOME} ({self.message})", False)
         code, retryable = classify_status(self.status_code)
         return error_envelope(code, self.message, retryable)
+
+
+def _write_error(status_code: int, detail: str, payload: Any = None) -> HecError:
+    """Error of a change request, sent once: only a 429 or a vendor 4xx says nothing was changed."""
+    if status_code == 429:
+        return HecError(429, NOT_CARRIED_OUT)
+    if 400 <= status_code < 500 and status_code != 408:
+        return HecError(status_code, _error_message(status_code, payload))
+    return HecError(status_code, detail, unknown_outcome=True)
 
 
 @dataclass(frozen=True)
@@ -202,8 +221,13 @@ class HecClient:
             return []
         return [s for s in data if isinstance(s, str) and ":" in s]
 
-    async def request(self, method: str, path: str, params: dict[str, Any] | None = None, body: Any = None) -> Any:
-        """Authenticated request; ``path`` is relative to /app/hec-api, e.g. ``/v1.0/event/query``."""
+    async def request(
+        self, method: str, path: str, params: dict[str, Any] | None = None, body: Any = None, write: bool = False
+    ) -> Any:
+        """Authenticated request; ``path`` is relative to /app/hec-api, e.g. ``/v1.0/event/query``.
+
+        ``write=True`` sends once (no retry, no redirect) and reports an unclear outcome as such.
+        """
         token = await self._access_token()
         url = f"{self.gateway}{API_PREFIX}{path}"
         query = {k: v for k, v in (params or {}).items() if v is not None}
@@ -214,7 +238,9 @@ class HecClient:
             resp = None
             error: HecError | None = None
             try:
-                resp = await self._client().request(method, url, params=query, json=body, headers=self._headers(token))
+                resp = await self._client().request(
+                    method, url, params=query, json=body, headers=self._headers(token), follow_redirects=False
+                )
                 status = resp.status_code
             except httpx.TimeoutException:
                 status, error = 0, HecError(0, f"Timed out calling Check Point ({method} {path})")
@@ -227,7 +253,7 @@ class HecClient:
                 method, path, status, (time.monotonic() - t0) * 1000, attempt,
             )
 
-            if (status == 0 or status in _RETRYABLE_STATUS) and attempt < _MAX_RETRIES:
+            if not write and (status == 0 or status in _RETRYABLE_STATUS) and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
                 if time.monotonic() - started + delay < _CALL_BUDGET_SECONDS:
                     attempt += 1
@@ -235,9 +261,16 @@ class HecClient:
                     continue
 
             if error is not None:
-                raise error
+                raise HecError(0, error.message, unknown_outcome=True) if write else error
             assert resp is not None
             payload = _parse_body(resp)
+            if write:
+                if resp.status_code >= 300:
+                    raise _write_error(resp.status_code, f"Check Point returned HTTP {resp.status_code}", payload)
+                if payload is None or (isinstance(payload, dict) and "raw_response" in payload):
+                    raise HecError(resp.status_code, "Check Point returned an empty or non-JSON reply", True)
+            if 300 <= resp.status_code < 400:
+                raise HecError(resp.status_code, f"Check Point answered with a redirect (HTTP {resp.status_code})")
             if resp.status_code >= 400:
                 raise HecError(resp.status_code, _error_message(resp.status_code, payload))
             _raise_for_envelope(payload)
